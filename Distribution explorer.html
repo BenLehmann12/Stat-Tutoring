@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Distribution explorer</title>
+<meta name="claude:search" content="An interactive statistics teaching page for discrete and continuous probability distributions. Move sliders to see simulated samples against theory, cumulative curves, probabilities, the law of large numbers and the central limit theorem. Graph-paper style charts.">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4f7fb;--card:#fff;--ink:#142340;--grid:#dbe4f0;--bar:#8fbbe8;--line:#123c8c;--old:#c9480f;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1a2e;--card:#17243d;--ink:#e8eefb;--grid:#2b3b5c;--bar:#4478b5;--line:#a9ccff;--old:#ff9b63;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1a2e;--card:#17243d;--ink:#e8eefb;--grid:#2b3b5c;--bar:#4478b5;--line:#a9ccff;--old:#ff9b63;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:16px;display:grid;grid-template-columns:270px minmax(0,1fr);gap:16px}
+h1{grid-column:1/-1;margin:0}
+section{background:var(--card);border:1px solid var(--grid);border-radius:8px;padding:14px}
+label{display:block;margin:0 0 10px}
+select,input,button,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--grid);border-radius:5px;padding:5px 9px}
+select,input[type=range]{width:100%}
+input[type=number]{width:110px}
+button{cursor:pointer;margin:0 4px 6px 0}
+button[aria-pressed=true]{background:var(--line);color:var(--card)}
+svg{width:100%;height:auto;display:block}
+svg text{fill:var(--ink);font-size:13px}
+textarea{width:100%;height:110px}
+@media(max-width:700px){main{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<main>
+<h1>Distribution explorer</h1>
+<section>
+<label>Distribution<select id="dist"></select></label>
+<div id="sliders"></div>
+<label>Sample size: <b id="nv"></b><input id="n" type="range" min="10" max="10000" step="10" value="500"></label>
+<label>Seed<br><input id="seed" type="number" value="123"></label>
+<button id="next">Draw new sample</button>
+<button id="freeze">Freeze curve</button>
+<button id="clear">Clear frozen</button>
+</section>
+<section>
+<div id="note"></div>
+<p id="stats"></p>
+<div id="tabs"></div>
+<div id="extra"></div>
+<svg id="chart" viewBox="0 0 700 390" role="img" aria-label="Distribution chart"></svg>
+<p id="key"></p>
+<button id="csv">Copy sample as CSV</button>
+<textarea id="out" hidden readonly aria-label="CSV data"></textarea>
+</section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/jstat@1.9.6/dist/jstat.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const {ibeta,lowRegGamma:gam,gammaln:lg,erf}=jStat;
+const lch=(n,k)=>lg(n+1)-lg(k+1)-lg(n-k+1), xl=(x,y)=>x===0?0:x*Math.log(y);
+let U; // seeded random generator
+function seed(s){U=()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296}}
+const Z=()=>Math.sqrt(-2*Math.log(1-U()))*Math.cos(2*Math.PI*U());
+function G(k){if(k<1)return G(k+1)*Math.pow(U(),1/k);const d=k-1/3,c=1/Math.sqrt(9*d);for(;;){const x=Z(),v=(1+c*x)**3;if(v>0&&Math.log(1-U())<x*x/2+d-d*v+d*Math.log(v))return d*v}}
+const count=(n,p)=>{let s=0;for(let i=0;i<n;i++)s+=U()<p;return s};
+const geo=p=>p>=1?0:Math.floor(Math.log(1-U())/Math.log(1-p));
+const Phi=z=>(1+erf(z/Math.SQRT2))/2;
+
+// d: density or mass, F: CDF (continuous only), r: one random value, mv: [mean, variance]
+const D={
+"Bernoulli":{disc:1,P:[["p","p (success)",0,1,.3,.01]],d:(x,{p})=>x==0?1-p:x==1?p:0,r:({p})=>+(U()<p),mv:({p})=>[p,p*(1-p)],max:()=>1,note:"One yes/no trial."},
+"Binomial":{disc:1,P:[["n","Trials",1,100,20,1],["p","p (success)",0,1,.5,.01]],d:(k,{n,p})=>k>n?0:Math.exp(lch(n,k)+xl(k,p)+xl(n-k,1-p)),r:({n,p})=>count(n,p),mv:({n,p})=>[n*p,n*p*(1-p)],max:({n})=>n,note:"Successes in n independent trials."},
+"Poisson":{disc:1,P:[["l","Rate (lambda)",.1,40,4,.1]],d:(k,{l})=>Math.exp(k*Math.log(l)-l-lg(k+1)),r:({l})=>{let k=0,t=U(),e=Math.exp(-l);while(t>e){t*=U();k++}return k},mv:({l})=>[l,l],note:"Events in a fixed interval. Mean equals variance."},
+"Geometric":{disc:1,P:[["p","p (success)",.02,1,.25,.01]],d:(k,{p})=>p*Math.pow(1-p,k),r:({p})=>geo(p),mv:({p})=>[(1-p)/p,(1-p)/p**2],note:"Failures before the first success."},
+"Negative binomial":{disc:1,P:[["s","Successes needed",1,30,5,1],["p","p (success)",.05,1,.5,.01]],d:(k,{s,p})=>Math.exp(lch(k+s-1,k)+s*Math.log(p)+xl(k,1-p)),r:({s,p})=>{let t=0;for(let i=0;i<s;i++)t+=geo(p);return t},mv:({s,p})=>[s*(1-p)/p,s*(1-p)/p**2],note:"Failures before the r-th success."},
+"Hypergeometric":{disc:1,P:[["m","Successes in population",1,100,20,1],["f","Failures in population",1,100,30,1],["k","Draws",1,100,10,1]],d:(x,{m,f,k})=>x>m||x>k||k-x>f?0:Math.exp(lch(m,x)+lch(f,k-x)-lch(m+f,k)),r:({m,f,k})=>{let s=0;for(let i=0;i<k;i++)if(U()*(m+f)<m){s++;m--}else f--;return s},mv:({m,f,k})=>{const N=m+f;return[k*m/N,k*m*f*(N-k)/(N*N*(N-1))]},max:({m,k})=>Math.min(m,k),ok:({m,f,k})=>k<=m+f||"Draws cannot exceed the population.",note:"Drawing without replacement."},
+"Discrete uniform":{disc:1,P:[["a","Minimum",0,20,1,1],["b","Maximum",1,40,6,1]],d:(x,{a,b})=>x>=a&&x<=b?1/(b-a+1):0,r:({a,b})=>a+Math.floor(U()*(b-a+1)),mv:({a,b})=>[(a+b)/2,((b-a+1)**2-1)/12],max:({b})=>b,ok:({a,b})=>a<=b||"Maximum must be at least the minimum.",note:"Like a fair die."},
+"Uniform":{P:[["a","Minimum",-10,10,0,.5],["b","Maximum",-9,20,5,.5]],d:(x,{a,b})=>x>=a&&x<=b?1/(b-a):0,F:(x,{a,b})=>Math.min(1,Math.max(0,(x-a)/(b-a))),r:({a,b})=>a+U()*(b-a),mv:({a,b})=>[(a+b)/2,(b-a)**2/12],ok:({a,b})=>a<b||"Maximum must exceed the minimum.",note:"Constant density between two limits."},
+"Normal":{P:[["m","Mean",-10,10,0,.5],["s","SD",.1,10,1,.1]],d:(x,{m,s})=>Math.exp(-(((x-m)/s)**2)/2)/(s*Math.sqrt(2*Math.PI)),F:(x,{m,s})=>Phi((x-m)/s),r:({m,s})=>m+s*Z(),mv:({m,s})=>[m,s*s],note:"The mean moves the bell; the SD stretches it."},
+"Exponential":{P:[["l","Rate",.1,5,1,.1]],d:(x,{l})=>x<0?0:l*Math.exp(-l*x),F:(x,{l})=>x<0?0:1-Math.exp(-l*x),r:({l})=>-Math.log(1-U())/l,mv:({l})=>[1/l,1/l**2],note:"Waiting time between events."},
+"Gamma":{P:[["k","Shape",.5,20,2,.5],["l","Rate",.1,5,1,.1]],d:(x,{k,l})=>x<=0?0:Math.exp(k*Math.log(l)+(k-1)*Math.log(x)-l*x-lg(k)),F:(x,{k,l})=>x<=0?0:gam(k,l*x),r:({k,l})=>G(k)/l,mv:({k,l})=>[k/l,k/l**2],note:"Waiting time for several events."},
+"Beta":{P:[["a","Alpha",.2,20,2,.1],["b","Beta",.2,20,5,.1]],d:(x,{a,b})=>x<=0||x>=1?0:Math.exp((a-1)*Math.log(x)+(b-1)*Math.log(1-x)+lg(a+b)-lg(a)-lg(b)),F:(x,{a,b})=>x<=0?0:x>=1?1:ibeta(x,a,b),r:({a,b})=>{const x=G(a);return x/(x+G(b))},mv:({a,b})=>[a/(a+b),a*b/((a+b)**2*(a+b+1))],note:"A distribution for proportions."},
+"Chi-square":{P:[["v","Degrees of freedom",1,50,4,1]],d:(x,{v})=>x<=0?0:Math.exp((v/2-1)*Math.log(x)-x/2-v/2*Math.LN2-lg(v/2)),F:(x,{v})=>x<=0?0:gam(v/2,x/2),r:({v})=>2*G(v/2),mv:({v})=>[v,2*v],note:"Sum of squared standard normals."},
+"Student t":{tail:.01,P:[["v","Degrees of freedom",1,60,5,1]],d:(x,{v})=>Math.exp(lg((v+1)/2)-lg(v/2)-(v+1)/2*Math.log(1+x*x/v))/Math.sqrt(v*Math.PI),F:(x,{v})=>{const h=x*x>0?ibeta(v/(v+x*x),v/2,.5)/2:.5;return x>0?1-h:h},r:({v})=>Z()/Math.sqrt(2*G(v/2)/v),mv:({v})=>[v>1?0:NaN,v>2?v/(v-2):NaN],note:"Heavier tails than the normal."},
+"F":{tail:.02,P:[["u","Numerator df",1,60,5,1],["v","Denominator df",1,60,20,1]],d:(x,{u,v})=>x<=0?0:Math.exp(u/2*Math.log(u/v)+(u/2-1)*Math.log(x)-(u+v)/2*Math.log(1+u*x/v)+lg((u+v)/2)-lg(u/2)-lg(v/2)),F:(x,{u,v})=>x<=0?0:ibeta(u*x/(u*x+v),u/2,v/2),r:({u,v})=>(G(u/2)/u)/(G(v/2)/v),mv:({u,v})=>[v>2?v/(v-2):NaN,v>4?2*v*v*(u+v-2)/(u*(v-2)**2*(v-4)):NaN],note:"Used in ANOVA."},
+"Log-normal":{tail:.005,P:[["m","Mean of log",-2,3,0,.1],["s","SD of log",.1,2,.5,.1]],d:(x,{m,s})=>x<=0?0:Math.exp(-(((Math.log(x)-m)/s)**2)/2)/(x*s*Math.sqrt(2*Math.PI)),F:(x,{m,s})=>x<=0?0:Phi((Math.log(x)-m)/s),r:({m,s})=>Math.exp(m+s*Z()),mv:({m,s})=>[Math.exp(m+s*s/2),(Math.exp(s*s)-1)*Math.exp(2*m+s*s)],note:"Right-skewed, like incomes."},
+"Weibull":{P:[["k","Shape",.5,10,1.5,.1],["s","Scale",.5,10,2,.5]],d:(x,{k,s})=>x<=0?0:k/s*(x/s)**(k-1)*Math.exp(-((x/s)**k)),F:(x,{k,s})=>x<=0?0:1-Math.exp(-((x/s)**k)),r:({k,s})=>s*(-Math.log(1-U()))**(1/k),mv:({k,s})=>{const a=Math.exp(lg(1+1/k));return[s*a,s*s*(Math.exp(lg(1+2/k))-a*a)]},note:"Time to failure."},
+"Logistic":{P:[["m","Location",-10,10,0,.5],["s","Scale",.1,5,1,.1]],d:(x,{m,s})=>{const e=Math.exp(-(x-m)/s);return e/(s*(1+e)**2)},F:(x,{m,s})=>1/(1+Math.exp(-(x-m)/s)),r:({m,s})=>{const u=U()||.5;return m+s*Math.log(u/(1-u))},mv:({m,s})=>[m,(s*Math.PI)**2/3],note:"Its CDF drives logistic regression."},
+"Cauchy":{tail:.03,P:[["m","Location",-10,10,0,.5],["s","Scale",.1,5,1,.1]],d:(x,{m,s})=>1/(Math.PI*s*(1+((x-m)/s)**2)),F:(x,{m,s})=>.5+Math.atan((x-m)/s)/Math.PI,r:({m,s})=>m+s*Math.tan(Math.PI*(U()-.5)),mv:()=>[NaN,NaN],note:"No mean or variance, so the running average never settles."}
+};
+
+let name="Normal",tab="Shape",a={},frozen=null,draw=0,m=5,lim=[-1,1],S,T,X;
+const cdf=x=>S.F?S.F(x,a):(()=>{let s=0;for(let k=0;k<=x;k++)s+=S.d(k,a);return Math.min(1,s)})();
+function quant(q){if(S.disc){let k=0,s=S.d(0,a);while(s<q&&k<2000)s+=S.d(++k,a);return k}
+ let lo=-1e6,hi=1e6;for(let i=0;i<60;i++){const c=(lo+hi)/2;cdf(c)<q?lo=c:hi=c}return hi}
+function curve(){const t=S.tail||.001;let lo=quant(t),hi=quant(1-t),pts=[];
+ if(S.disc){hi=Math.min(hi,S.max?S.max(a):hi);for(let k=lo;k<=hi;k++)pts.push([k,S.d(k,a)])}
+ else{if(name=="Uniform"){const p=(hi-lo)/10;lo-=p;hi+=p}for(let i=0;i<=300;i++){const x=lo+(hi-lo)*i/300;pts.push([x,S.d(x,a)])}}
+ return pts}
+
+const fmt=v=>Number.isFinite(v)?+v.toFixed(3):"undefined";
+function plot(x0,x1,y0,y1){const px=x=>55+(x-x0)/(x1-x0)*630,py=y=>350-(y-y0)/(y1-y0)*330;
+ let h="";for(let i=0;i<=5;i++){const x=x0+(x1-x0)*i/5,y=y0+(y1-y0)*i/5;
+ h+=`<path d="M55 ${py(y)}H685M${px(x)} 20V350" stroke="var(--grid)" fill="none"/><text x="${px(x)}" y="372" text-anchor="middle">${+x.toFixed(2)}</text><text x="48" y="${py(y)+4}" text-anchor="end">${+y.toFixed(3)}</text>`}
+ return{px,py,h,
+ line(p,c,dash){this.h+=`<polyline fill="none" stroke="var(--${c})" stroke-width="2.5" ${dash?'stroke-dasharray="7 5"':''} points="${p.map(([x,y])=>px(x)+","+py(Math.max(y0,Math.min(y,y1)))).join(" ")}"/>`},
+ bar(x,w,y,c){const top=py(Math.min(y,y1));this.h+=`<rect x="${px(x-w/2)}" y="${top}" width="${Math.max(1,px(x+w/2)-px(x-w/2)-1)}" height="${Math.max(0,py(y0)-top)}" fill="var(--${c})"/>`},
+ dot(x,y,c){this.h+=`<circle cx="${px(x)}" cy="${py(Math.min(y,y1))}" r="4" fill="var(--${c})"/>`}}}
+
+function hist(v,lo,hi,bins){const w=(hi-lo)/bins||1,c=Array(bins).fill(0);
+ v.forEach(x=>{if(x>=lo&&x<=hi)c[Math.min(bins-1,Math.floor((x-lo)/w))]++});
+ return c.map((n,i)=>[lo+(i+.5)*w,n/(v.length*w),w])}
+const top1=ys=>{const s=ys.filter(Number.isFinite).sort((p,q)=>p-q),max=s[s.length-1]||1,cap=3*(s[Math.floor(s.length*.95)]||max);return Math.min(max,cap||max)*1.1};
+
+function render(){
+ $("nv").textContent=$("n").value;$("note").textContent=S.note;$("out").hidden=true;
+ const ok=S.ok?S.ok(a):true;
+ if(ok!==true){X=[];$("stats").textContent=ok;$("chart").innerHTML=$("key").textContent="";return}
+ seed(+$("seed").value+draw*7919);X=Array.from({length:+$("n").value},()=>S.r(a));T=curve();
+ const [mu,v]=S.mv(a),mean=X.reduce((s,x)=>s+x,0)/X.length,sv=X.reduce((s,x)=>s+(x-mean)**2,0)/(X.length-1);
+ $("stats").textContent=`Mean: ${fmt(mu)} in theory, ${fmt(mean)} in the sample. Variance: ${fmt(v)} in theory, ${fmt(sv)} in the sample.`;
+ let x0=T[0][0],x1=T[T.length-1][0],g,key;const pad=S.disc?.6:0;
+ if(frozen){x0=Math.min(x0,frozen[0][0]);x1=Math.max(x1,frozen[frozen.length-1][0])}
+ if(tab=="Shape"){
+  const h=S.disc?T.map(([k])=>[k,X.filter(x=>x==k).length/X.length,.8]):hist(X,T[0][0],T[T.length-1][0],40);
+  g=plot(x0-pad,x1+pad,0,top1(T.concat(frozen||[],h).map(p=>p[1])));
+  h.forEach(([x,y,w])=>g.bar(x,w,y,"bar"));
+  if(S.disc){T.forEach(([x,y])=>g.dot(x,y,"line"));(frozen||[]).forEach(([x,y])=>g.dot(x,y,"old"))}
+  else{g.line(T,"line");if(frozen)g.line(frozen,"old",1)}
+  key="Bars: sample. Dark blue: theory. Orange: frozen curve."}
+ else if(tab=="Cumulative"){
+  g=plot(x0-pad,x1+pad,0,1);const s=[...X].sort((p,q)=>p-q),e=[];let i=0;
+  for(let j=0;j<=300;j++){const x=x0-pad+(x1-x0+2*pad)*j/300;while(i<s.length&&s[i]<=x)i++;e.push([x,i/s.length])}
+  g.line(e,"bar");g.line(e.map(([x])=>[x,cdf(S.disc?Math.floor(x):x)]),"line",1);
+  key="Solid: sample. Dashed: theoretical P(X ≤ x)."}
+ else if(tab=="Probability"){
+  g=plot(x0-pad,x1+pad,0,top1(T.map(p=>p[1])));const w=S.disc?.8:(T[1][0]-T[0][0]);
+  T.forEach(([x,y])=>g.bar(x,w,y,x>=lim[0]&&x<=lim[1]?"line":"grid"));
+  const [l,u]=lim,p=l>u?NaN:cdf(u)-cdf(S.disc?Math.ceil(l)-1:l);
+  key=l>u?"a must not exceed b.":`P(${l} ≤ X ≤ ${u}) = ${p.toFixed(4)}. In this sample: ${(X.filter(x=>x>=l&&x<=u).length/X.length).toFixed(4)}.`}
+ else if(tab=="Large numbers"){
+  let s=0;const r=X.map((x,i)=>(s+=x)/(i+1)),ys=r.slice(Math.min(9,r.length-1));if(Number.isFinite(mu))ys.push(mu);
+  const lo=Math.min(...ys),hi=Math.max(...ys),p=(hi-lo)*.1||1;
+  g=plot(1,r.length,lo-p,hi+p);g.line(r.map((y,i)=>[i+1,y]),"line");
+  if(Number.isFinite(mu))g.line([[1,mu],[r.length,mu]],"old",1);
+  key="Running mean by number of observations. Dashed: theoretical mean."}
+ else{
+  const M=Array.from({length:2000},()=>{let s=0;for(let i=0;i<m;i++)s+=S.r(a);return s/m}),s=[...M].sort((p,q)=>p-q);
+  const lo=s[10],hi=s[1989]>s[10]?s[1989]:s[10]+1,h=hist(M,lo,hi,35),good=Number.isFinite(mu)&&v>0,sd=Math.sqrt(v/m);
+  const n=good?Array.from({length:201},(_,i)=>{const x=lo+(hi-lo)*i/200;return[x,D.Normal.d(x,{m:mu,s:sd})]}):[];
+  g=plot(lo,hi,0,top1(h.concat(n).map(p=>p[1])));h.forEach(([x,y,w])=>g.bar(x,w,y,"bar"));if(good)g.line(n,"old");
+  key=`2000 means of ${m} observations each. `+(good?"Orange: normal approximation.":"No normal limit applies here.")}
+ $("chart").innerHTML=g.h;$("key").textContent=key;
+}
+
+function extra(){
+ $("extra").innerHTML=tab=="Probability"?`<label>From a <input type="number" step="any" id="lo" value="${lim[0]}"> to b <input type="number" step="any" id="hi" value="${lim[1]}"></label>`:
+ tab=="Central limit"?`<label>Observations per mean: <b id="mv">${m}</b><input type="range" id="m" min="1" max="100" value="${m}"></label>`:"";
+}
+function pick(n){name=n;S=D[n];frozen=null;a={};
+ $("sliders").innerHTML=S.P.map(([id,l,lo,hi,v,st])=>{a[id]=v;return`<label>${l}: <b id="v_${id}">${v}</b><input type="range" data-p="${id}" min="${lo}" max="${hi}" step="${st}" value="${v}"></label>`}).join("");
+ lim=[.25,.75].map(q=>+quant(q).toFixed(2));extra();render()}
+
+[["Discrete",1],["Continuous",0]].forEach(([l,d])=>$("dist").innerHTML+=`<optgroup label="${l}">${Object.keys(D).filter(k=>!!D[k].disc==d).map(k=>`<option>${k}</option>`).join("")}</optgroup>`);
+["Shape","Cumulative","Probability","Large numbers","Central limit"].forEach(t=>{const b=document.createElement("button");b.textContent=t;b.setAttribute("aria-pressed",t==tab);
+ b.onclick=()=>{tab=t;[...$("tabs").children].forEach(c=>c.setAttribute("aria-pressed",c==b));extra();render()};$("tabs").append(b)});
+$("dist").value=name;$("dist").onchange=e=>pick(e.target.value);
+document.addEventListener("input",e=>{const t=e.target,p=t.dataset.p;
+ if(p){a[p]=+t.value;$("v_"+p).textContent=t.value}
+ else if(t.id=="m"){m=+t.value;$("mv").textContent=m}
+ else if(t.id=="lo"||t.id=="hi"){if(t.value==="")return;lim[t.id=="lo"?0:1]=+t.value}
+ else if(t.id!="n"&&t.id!="seed")return;
+ render()});
+$("next").onclick=()=>{draw++;render()};
+$("freeze").onclick=()=>{if(X.length){frozen=T;render()}};
+$("clear").onclick=()=>{frozen=null;render()};
+$("csv").onclick=()=>{const o=$("out");o.value="id,value\n"+X.map((x,i)=>i+1+","+x).join("\n");o.hidden=false;o.select();navigator.clipboard?.writeText(o.value).catch(()=>{})};
+pick(name);
+</script>
+</body>
+</html>
